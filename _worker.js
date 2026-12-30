@@ -301,7 +301,7 @@ export default {
 					}
 
 					ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Admin_Login', config_JSON));
-					return 注入今日请求量标题(await fetch(Pages静态页面 + '/admin' + url.search), config_JSON.CF.Usage);
+					return fetch(Pages静态页面 + '/admin' + url.search);
 				} else if (访问路径 === 'logout' || uuidRegex.test(访问路径)) {//清除cookie并跳转到登录页面
 					const 响应 = new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
 					响应.headers.set('Set-Cookie', 'auth=; Path=/; Max-Age=0; HttpOnly');
@@ -6373,58 +6373,6 @@ function 获取SOCKS5账号(address, 默认端口 = 80) {
 	return { username, password, hostname, port };
 }
 
-const 今日请求量上限 = 100000;
-function 生成今日请求量文本(用量) {
-	const 请求量 = 用量 && 用量.success ? Number(用量.workers) : NaN;
-	return Number.isFinite(请求量) ? `今日请求量：${Math.round(请求量).toLocaleString('en-US')} / ${今日请求量上限.toLocaleString('en-US')}` : '今日请求量：获取失败';
-}
-function 转义HTML文本(文本) {
-	return String(文本).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-function 替换管理页标题(HTML, 标题文本) {
-	const JSON文本 = JSON.stringify(标题文本);
-	let 命中 = 0;
-	// 1) 页面大标题 h1#pageTitle 的初始内容
-	HTML = HTML.replace(/(<h1\b[^>]*\bid=["']pageTitle["'][^>]*>)([\s\S]*?)(<\/h1>)/i, (匹配, 开头, 内容, 结尾) => { 命中++; return 开头 + 转义HTML文本(标题文本) + 结尾; });
-	// 2) renderUI 中给 h1#pageTitle 赋值的语句
-	HTML = HTML.replace(/(document\.getElementById\(\s*['"]pageTitle['"]\s*\)\.textContent\s*=\s*)[^;\r\n]*;/g, (匹配, 前缀) => { 命中++; return 前缀 + JSON文本 + ';'; });
-	// 3) 浏览器标签标题里的「设置页面」
-	HTML = HTML.replace(/(document\.title\s*=\s*)`[^`]*设置页面([^`]*)`(\s*;)/g, (匹配, 前缀, 后缀, 结尾) => { 命中++; return 前缀 + JSON文本 + ' + ' + JSON.stringify(后缀) + 结尾; });
-	return { HTML, 命中 };
-}
-function 生成标题兜底脚本(标题文本) {
-	return `<script>(function(){var t=${JSON.stringify(标题文本)};function a(){var e=document.getElementById('pageTitle');if(e&&e.textContent!==t)e.textContent=t;if(document.title!==t+' - 管理后台')document.title=t+' - 管理后台';}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',a);else a();try{new MutationObserver(a).observe(document.documentElement,{subtree:true,childList:true,characterData:true});}catch(e){}})();</script>`;
-}
-async function 注入今日请求量标题(响应, 用量) {
-	if (!响应 || !响应.ok) return 响应;
-	try {
-		const 原始HTML = await 响应.text();
-		const 标题文本 = 生成今日请求量文本(用量);
-		let 注入后HTML = 原始HTML;
-		const 替换结果 = 替换管理页标题(注入后HTML, 标题文本);
-		if (替换结果.命中 > 0) {
-			注入后HTML = 替换结果.HTML;
-		} else {
-			// 外部管理页结构变化时兜底：追加脚本，加载后改写标题
-			console.error('管理页标题未匹配到，使用脚本兜底注入今日请求量');
-			const 脚本 = 生成标题兜底脚本(标题文本);
-			const 注入位置 = 注入后HTML.lastIndexOf('</body>');
-			注入后HTML = 注入位置 === -1 ? 注入后HTML + 脚本 : 注入后HTML.slice(0, 注入位置) + 脚本 + 注入后HTML.slice(注入位置);
-		}
-		const 状态注释 = 用量 && 用量.success ? `ok workers=${Math.round(Number(用量.workers) || 0)}` : `fail: ${String((用量 && 用量.error) || '未配置 Cloudflare 凭据').replace(/--/g, '—').slice(0, 160)}`;
-		const 注释 = `<!-- edt-today-usage: ${状态注释.replace(/[<>]/g, '')} -->`;
-		const 注释位置 = 注入后HTML.lastIndexOf('</body>');
-		注入后HTML = 注释位置 === -1 ? 注入后HTML + 注释 : 注入后HTML.slice(0, 注释位置) + 注释 + 注入后HTML.slice(注释位置);
-		const 新响应头 = new Headers(响应.headers);
-		新响应头.delete('content-length');
-		新响应头.delete('content-encoding');
-		新响应头.set('Cache-Control', 'no-store');
-		return new Response(注入后HTML, { status: 响应.status, statusText: 响应.statusText, headers: 新响应头 });
-	} catch (err) {
-		console.error('注入今日请求量标题失败:', err && err.message);
-		return new Response('管理页面处理失败', { status: 502, headers: { 'Content-Type': 'text/plain;charset=utf-8' } });
-	}
-}
 function 获取CF用量环境变量(env) {
 	const 取值 = (...键名列表) => {
 		for (const 键名 of 键名列表) {
