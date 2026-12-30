@@ -5343,28 +5343,52 @@ function Surge订阅配置文件热补丁(content, url, config_JSON) {
 	return 输出内容;
 }
 
+function 生成日志通知内容(config_JSON, 日志内容) {
+	const 请求时间 = new Date(日志内容.TIME).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+	const 请求URL = new URL(日志内容.URL);
+	return `<b>#${config_JSON.优选订阅生成.SUBNAME} 日志通知</b>\n\n` +
+		`📌 <b>类型：</b>#${日志内容.TYPE}\n` +
+		`🌐 <b>IP：</b><code>${日志内容.IP}</code>\n` +
+		`📍 <b>位置：</b>${日志内容.CC}\n` +
+		`🏢 <b>ASN：</b>${日志内容.ASN}\n` +
+		`🔗 <b>域名：</b><code>${请求URL.host}</code>\n` +
+		`🔍 <b>路径：</b><code>${请求URL.pathname + 请求URL.search}</code>\n` +
+		`🤖 <b>UA：</b><code>${日志内容.UA}</code>\n` +
+		`📅 <b>时间：</b>${请求时间}\n` +
+		`${config_JSON.CF.Usage.success ? `📊 <b>请求用量：</b>${config_JSON.CF.Usage.total}/${config_JSON.CF.Usage.max} <b>${((config_JSON.CF.Usage.total / config_JSON.CF.Usage.max) * 100).toFixed(2)}%</b>\n` : ''}`;
+}
+
+async function 发送PushPlus通知(token, 通知全文) {
+	try {
+		const 首行 = String(通知全文 || '').split(/\r?\n/)[0].replace(/<[^>]*>/g, '').trim();
+		const title = (首行 || 'edgetunnel 通知').slice(0, 100);
+		const content = String(通知全文 || '');
+		const 响应 = await fetch('https://www.pushplus.plus/send', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ token, title, content })
+		});
+		try {
+			const 响应JSON = await 响应.json();
+			if (响应JSON && 响应JSON.code !== undefined && Number(响应JSON.code) !== 200) console.error(`PushPlus 通知返回异常: code=${响应JSON.code} msg=${响应JSON.msg || ''}`);
+		} catch (e) { }
+		if (!响应.ok) console.error(`PushPlus 通知发送失败: HTTP ${响应.status}`);
+	} catch (error) {
+		console.error(`PushPlus 通知发送失败: ${error.message}`);
+	}
+}
+
 async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SUB", config_JSON, 是否写入KV日志 = true) {
 	try {
 		const 当前时间 = new Date();
 		const 日志内容 = { TYPE: 请求类型, IP: 访问IP, ASN: `AS${request.cf.asn || '0'} ${request.cf.asOrganization || 'Unknown'}`, CC: `${request.cf.country || 'N/A'} ${request.cf.city || 'N/A'}`, URL: request.url, UA: request.headers.get('User-Agent') || 'Unknown', TIME: 当前时间.getTime() };
+		const 通知全文 = 生成日志通知内容(config_JSON, 日志内容);
 		if (config_JSON.TG.启用) {
 			try {
 				const TG_TXT = await env.KV.get('tg.json');
 				const TG_JSON = JSON.parse(TG_TXT);
 				if (TG_JSON?.BotToken && TG_JSON?.ChatID) {
-					const 请求时间 = new Date(日志内容.TIME).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
-					const 请求URL = new URL(日志内容.URL);
-					const msg = `<b>#${config_JSON.优选订阅生成.SUBNAME} 日志通知</b>\n\n` +
-						`📌 <b>类型：</b>#${日志内容.TYPE}\n` +
-						`🌐 <b>IP：</b><code>${日志内容.IP}</code>\n` +
-						`📍 <b>位置：</b>${日志内容.CC}\n` +
-						`🏢 <b>ASN：</b>${日志内容.ASN}\n` +
-						`🔗 <b>域名：</b><code>${请求URL.host}</code>\n` +
-						`🔍 <b>路径：</b><code>${请求URL.pathname + 请求URL.search}</code>\n` +
-						`🤖 <b>UA：</b><code>${日志内容.UA}</code>\n` +
-						`📅 <b>时间：</b>${请求时间}\n` +
-						`${config_JSON.CF.Usage.success ? `📊 <b>请求用量：</b>${config_JSON.CF.Usage.total}/${config_JSON.CF.Usage.max} <b>${((config_JSON.CF.Usage.total / config_JSON.CF.Usage.max) * 100).toFixed(2)}%</b>\n` : ''}`;
-					await fetch(`https://api.telegram.org/bot${TG_JSON.BotToken}/sendMessage?chat_id=${TG_JSON.ChatID}&parse_mode=HTML&text=${encodeURIComponent(msg)}`, {
+					await fetch(`https://api.telegram.org/bot${TG_JSON.BotToken}/sendMessage?chat_id=${TG_JSON.ChatID}&parse_mode=HTML&text=${encodeURIComponent(通知全文)}`, {
 						method: 'GET',
 						headers: {
 							'Accept': 'text/html,application/xhtml+xml,application/xml;',
@@ -5374,6 +5398,10 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 					});
 				}
 			} catch (error) { console.error(`读取tg.json出错: ${error.message}`) }
+		}
+		const PushPlusToken = typeof env.PUSHPLUS_TOKEN === 'string' ? env.PUSHPLUS_TOKEN.trim() : '';
+		if (PushPlusToken && !/^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(PushPlusToken)) {
+			await 发送PushPlus通知(PushPlusToken, 通知全文);
 		}
 		是否写入KV日志 = ['1', 'true'].includes(env.OFF_LOG) ? false : 是否写入KV日志;
 		if (!是否写入KV日志) return;
