@@ -5378,6 +5378,28 @@ async function 发送PushPlus通知(token, 通知全文) {
 	}
 }
 
+async function 发送ServerChan通知(sendkey, 通知全文) {
+	try {
+		const 纯文本全文 = String(通知全文 || '').replace(/<[^>]*>/g, '');
+		const 首行 = 纯文本全文.split(/\r?\n/)[0].trim();
+		const title = (首行 || 'edgetunnel 通知').slice(0, 32);
+		const desp = 纯文本全文;
+		const 表单 = new URLSearchParams({ title, desp }).toString();
+		const 响应 = await fetch(`https://sctapi.ftqq.com/${encodeURIComponent(sendkey)}.send`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+			body: 表单
+		});
+		try {
+			const 响应JSON = await 响应.json();
+			if (响应JSON && 响应JSON.code !== undefined && Number(响应JSON.code) !== 0) console.error(`ServerChan 通知返回异常: code=${响应JSON.code} message=${响应JSON.message || 响应JSON.msg || ''}`);
+		} catch (e) { }
+		if (!响应.ok) console.error(`ServerChan 通知发送失败: HTTP ${响应.status}`);
+	} catch (error) {
+		console.error(`ServerChan 通知发送失败: ${error.message}`);
+	}
+}
+
 async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SUB", config_JSON, 是否写入KV日志 = true) {
 	try {
 		const 当前时间 = new Date();
@@ -5402,6 +5424,10 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 		const PushPlusToken = typeof env.PUSHPLUS_TOKEN === 'string' ? env.PUSHPLUS_TOKEN.trim() : '';
 		if (PushPlusToken && !/^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(PushPlusToken)) {
 			await 发送PushPlus通知(PushPlusToken, 通知全文);
+		}
+		const ServerChanSendKey = typeof env.SERVERCHAN_SENDKEY === 'string' ? env.SERVERCHAN_SENDKEY.trim() : '';
+		if (ServerChanSendKey && !/^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(ServerChanSendKey)) {
+			await 发送ServerChan通知(ServerChanSendKey, 通知全文);
 		}
 		是否写入KV日志 = ['1', 'true'].includes(env.OFF_LOG) ? false : 是否写入KV日志;
 		if (!是否写入KV日志) return;
