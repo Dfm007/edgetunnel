@@ -212,6 +212,10 @@ export default {
 
 					config_JSON = await 读取config_JSON(env, host, userID, UA);
 
+					if (访问路径 === 'admin/test-serverchan') {// 测试 Server酱推送（已通过上面的 admin 登录校验）
+						return await 处理ServerChan测试(env);
+					}
+
 					if (访问路径 === 'admin/init') {// 重置配置为默认值
 						try {
 							config_JSON = await 读取config_JSON(env, host, userID, UA, true);
@@ -5378,7 +5382,8 @@ async function 发送PushPlus通知(token, 通知全文) {
 	}
 }
 
-async function 发送ServerChan通知(sendkey, 通知全文) {
+async function 推送ServerChan(sendkey, 通知全文) {
+	const 结果 = { ok: false, httpStatus: null, code: null, message: '', error: null };
 	try {
 		const 纯文本全文 = String(通知全文 || '').replace(/<[^>]*>/g, '');
 		const 首行 = 纯文本全文.split(/\r?\n/)[0].trim();
@@ -5390,20 +5395,50 @@ async function 发送ServerChan通知(sendkey, 通知全文) {
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
 			body: 表单
 		});
+		结果.httpStatus = 响应.status;
 		let 成功 = 响应.ok;
 		try {
 			const 响应JSON = await 响应.json();
-			if (响应JSON && 响应JSON.code !== undefined && Number(响应JSON.code) !== 0) {
-				成功 = false;
-				console.error(`ServerChan 通知返回异常: code=${响应JSON.code} message=${响应JSON.message || 响应JSON.msg || ''}`);
+			if (响应JSON && 响应JSON.code !== undefined) {
+				结果.code = Number(响应JSON.code);
+				结果.message = 响应JSON.message || 响应JSON.msg || '';
+				if (结果.code !== 0) {
+					成功 = false;
+					console.error(`ServerChan 通知返回异常: code=${响应JSON.code} message=${结果.message}`);
+				}
 			}
 		} catch (e) { }
 		if (!响应.ok) console.error(`ServerChan 通知发送失败: HTTP ${响应.status}`);
-		return 成功;
+		结果.ok = 成功;
+		return 结果;
 	} catch (error) {
+		结果.error = error.message;
 		console.error(`ServerChan 通知发送失败: ${error.message}`);
-		return false;
+		return 结果;
 	}
+}
+
+async function 发送ServerChan通知(sendkey, 通知全文) {
+	const 结果 = await 推送ServerChan(sendkey, 通知全文);
+	return Boolean(结果.ok);
+}
+
+async function 处理ServerChan测试(env) {
+	const 响应头 = { 'Content-Type': 'application/json;charset=utf-8', 'Cache-Control': 'no-store' };
+	const sendkey = typeof env?.SERVERCHAN_SENDKEY === 'string' ? env.SERVERCHAN_SENDKEY.trim() : '';
+	if (!sendkey || /^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(sendkey)) {
+		return new Response(JSON.stringify({ success: false, message: '未配置环境变量 SERVERCHAN_SENDKEY，无法测试 Server酱推送' }, null, 2), { status: 400, headers: 响应头 });
+	}
+	const 现在 = new Date();
+	const 测试全文 = `#edgetunnel Server酱测试通知\n\n` +
+		`✅ 这是一条来自 edgetunnel 管理后台的测试推送。\n` +
+		`🕒 时间：${现在.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（UTC 日期 ${现在.toISOString().slice(0, 10)}）\n` +
+		`ℹ️ 若收到本消息，说明 SERVERCHAN_SENDKEY 配置有效；额度告警（80% / 100%）会在触发时推送到这里。`;
+	const 结果 = await 推送ServerChan(sendkey, 测试全文);
+	if (结果.ok) {
+		return new Response(JSON.stringify({ success: true, message: 'Server酱测试推送已发送，请在微信/Server酱中查看', detail: 结果 }, null, 2), { status: 200, headers: 响应头 });
+	}
+	return new Response(JSON.stringify({ success: false, message: 'Server酱测试推送失败', detail: 结果 }, null, 2), { status: 502, headers: 响应头 });
 }
 
 // Server酱额度告警：今日请求量 >=80% 推「额度已用 80%」，>=100% 推「额度已用完」；每档每天（UTC）只推一次
