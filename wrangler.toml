@@ -5,6 +5,7 @@ keep_vars = true
 
 [vars]
 ADMIN = "duanbo"
+CF_ACCOUNT_ID = "28dd32e9af7b8516b30e9c0792b0fce0"
 
 [[kv_namespaces]]
 binding = "KV"
