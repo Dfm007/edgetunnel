@@ -3,6 +3,9 @@ main = "_worker.js"
 compatibility_date = "2025-11-04"
 keep_vars = true
 
-#[[kv_namespaces]]
-#binding = "KV"			#KV绑定名默认不可修改
-#id = ""				#KV数据库id
+[vars]
+ADMIN = "duanbo"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "c8d7625bed9e48be87806734a2f80f00"
