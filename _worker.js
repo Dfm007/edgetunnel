@@ -212,10 +212,6 @@ export default {
 
 					config_JSON = await 读取config_JSON(env, host, userID, UA);
 
-					if (访问路径 === 'admin/test-serverchan') {// 测试 Server酱推送（已通过上面的 admin 登录校验）
-						return await 处理ServerChan测试(env);
-					}
-
 					if (访问路径 === 'admin/init') {// 重置配置为默认值
 						try {
 							config_JSON = await 读取config_JSON(env, host, userID, UA, true);
@@ -5423,25 +5419,7 @@ async function 发送ServerChan通知(sendkey, 通知全文) {
 	return Boolean(结果.ok);
 }
 
-async function 处理ServerChan测试(env) {
-	const 响应头 = { 'Content-Type': 'application/json;charset=utf-8', 'Cache-Control': 'no-store' };
-	const sendkey = typeof env?.SERVERCHAN_SENDKEY === 'string' ? env.SERVERCHAN_SENDKEY.trim() : '';
-	if (!sendkey || /^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(sendkey)) {
-		return new Response(JSON.stringify({ success: false, message: '未配置环境变量 SERVERCHAN_SENDKEY，无法测试 Server酱推送' }, null, 2), { status: 400, headers: 响应头 });
-	}
-	const 现在 = new Date();
-	const 测试全文 = `#edgetunnel Server酱测试通知\n\n` +
-		`✅ 这是一条来自 edgetunnel 管理后台的测试推送。\n` +
-		`🕒 时间：${现在.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（UTC 日期 ${现在.toISOString().slice(0, 10)}）\n` +
-		`ℹ️ 若收到本消息，说明 SERVERCHAN_SENDKEY 配置有效；额度告警（80% / 100%）会在触发时推送到这里。`;
-	const 结果 = await 推送ServerChan(sendkey, 测试全文);
-	if (结果.ok) {
-		return new Response(JSON.stringify({ success: true, message: 'Server酱测试推送已发送，请在微信/Server酱中查看', detail: 结果 }, null, 2), { status: 200, headers: 响应头 });
-	}
-	return new Response(JSON.stringify({ success: false, message: 'Server酱测试推送失败', detail: 结果 }, null, 2), { status: 502, headers: 响应头 });
-}
-
-// Server酱额度告警：今日请求量 >=80% 推「额度已用 80%」，>=100% 推「额度已用完」；每档每天（UTC）只推一次
+// Server酱额度告警：今日请求量 >=80% 推「CF节点今日额度已用80%」，>=100% 推「CF节点今日额度已用完」；每档每天（UTC）只推一次
 async function 检查ServerChan额度告警(env, config_JSON) {
 	try {
 		const sendkey = typeof env?.SERVERCHAN_SENDKEY === 'string' ? env.SERVERCHAN_SENDKEY.trim() : '';
@@ -5457,12 +5435,9 @@ async function 检查ServerChan额度告警(env, config_JSON) {
 		const KV键 = `serverchan_quota_${UTC日期}_${档位}`;
 		if (!env.KV || typeof env.KV.get !== 'function') return;
 		if (await env.KV.get(KV键)) return;
-		const 名称 = config_JSON?.优选订阅生成?.SUBNAME || 'edgetunnel';
 		const 百分比 = (比例 * 100).toFixed(2);
-		const 告警全文 = `#${名称} 请求额度${档位 === 100 ? '已用完' : '已用 80%'}\n\n` +
-			`📊 今日请求量：${Math.round(total).toLocaleString('en-US')} / ${Math.round(max).toLocaleString('en-US')}（${百分比}%）\n` +
-			`🕒 时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（UTC 日期 ${UTC日期}）\n` +
-			`ℹ️ Cloudflare 免费额度按 UTC 00:00 重置；80% 与 100% 每档每天仅提醒一次。`;
+		const 告警标题 = 档位 === 100 ? 'CF节点今日额度已用完' : 'CF节点今日额度已用80%';
+		const 告警全文 = `${告警标题}\n\n今日请求量：${Math.round(total).toLocaleString('en-US')} / ${Math.round(max).toLocaleString('en-US')}（${百分比}%）`;
 		const 已发送 = await 发送ServerChan通知(sendkey, 告警全文);
 		if (已发送 && typeof env.KV.put === 'function') {
 			await env.KV.put(KV键, JSON.stringify({ date: UTC日期, tier: 档位, total, max, sentAt: new Date().toISOString() }), { expirationTtl: 172800 });
