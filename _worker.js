@@ -5390,13 +5390,50 @@ async function 发送ServerChan通知(sendkey, 通知全文) {
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
 			body: 表单
 		});
+		let 成功 = 响应.ok;
 		try {
 			const 响应JSON = await 响应.json();
-			if (响应JSON && 响应JSON.code !== undefined && Number(响应JSON.code) !== 0) console.error(`ServerChan 通知返回异常: code=${响应JSON.code} message=${响应JSON.message || 响应JSON.msg || ''}`);
+			if (响应JSON && 响应JSON.code !== undefined && Number(响应JSON.code) !== 0) {
+				成功 = false;
+				console.error(`ServerChan 通知返回异常: code=${响应JSON.code} message=${响应JSON.message || 响应JSON.msg || ''}`);
+			}
 		} catch (e) { }
 		if (!响应.ok) console.error(`ServerChan 通知发送失败: HTTP ${响应.status}`);
+		return 成功;
 	} catch (error) {
 		console.error(`ServerChan 通知发送失败: ${error.message}`);
+		return false;
+	}
+}
+
+// Server酱额度告警：今日请求量 >=80% 推「额度已用 80%」，>=100% 推「额度已用完」；每档每天（UTC）只推一次
+async function 检查ServerChan额度告警(env, config_JSON) {
+	try {
+		const sendkey = typeof env?.SERVERCHAN_SENDKEY === 'string' ? env.SERVERCHAN_SENDKEY.trim() : '';
+		if (!sendkey || /^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(sendkey)) return;
+		const 用量 = config_JSON?.CF?.Usage;
+		if (!用量 || !用量.success) return;
+		const total = Number(用量.total), max = Number(用量.max);
+		if (!Number.isFinite(total) || !Number.isFinite(max) || max <= 0) return;
+		const 比例 = total / max;
+		if (比例 < 0.8) return;
+		const 档位 = 比例 >= 1 ? 100 : 80;
+		const UTC日期 = new Date().toISOString().slice(0, 10);
+		const KV键 = `serverchan_quota_${UTC日期}_${档位}`;
+		if (!env.KV || typeof env.KV.get !== 'function') return;
+		if (await env.KV.get(KV键)) return;
+		const 名称 = config_JSON?.优选订阅生成?.SUBNAME || 'edgetunnel';
+		const 百分比 = (比例 * 100).toFixed(2);
+		const 告警全文 = `#${名称} 请求额度${档位 === 100 ? '已用完' : '已用 80%'}\n\n` +
+			`📊 今日请求量：${Math.round(total).toLocaleString('en-US')} / ${Math.round(max).toLocaleString('en-US')}（${百分比}%）\n` +
+			`🕒 时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（UTC 日期 ${UTC日期}）\n` +
+			`ℹ️ Cloudflare 免费额度按 UTC 00:00 重置；80% 与 100% 每档每天仅提醒一次。`;
+		const 已发送 = await 发送ServerChan通知(sendkey, 告警全文);
+		if (已发送 && typeof env.KV.put === 'function') {
+			await env.KV.put(KV键, JSON.stringify({ date: UTC日期, tier: 档位, total, max, sentAt: new Date().toISOString() }), { expirationTtl: 172800 });
+		}
+	} catch (error) {
+		console.error(`ServerChan 额度告警失败: ${error.message}`);
 	}
 }
 
@@ -5425,10 +5462,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 		if (PushPlusToken && !/^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(PushPlusToken)) {
 			await 发送PushPlus通知(PushPlusToken, 通知全文);
 		}
-		const ServerChanSendKey = typeof env.SERVERCHAN_SENDKEY === 'string' ? env.SERVERCHAN_SENDKEY.trim() : '';
-		if (ServerChanSendKey && !/^(replace[_-]?with|your[_-]|填写|待填|请填写)/i.test(ServerChanSendKey)) {
-			await 发送ServerChan通知(ServerChanSendKey, 通知全文);
-		}
+		await 检查ServerChan额度告警(env, config_JSON);
 		是否写入KV日志 = ['1', 'true'].includes(env.OFF_LOG) ? false : 是否写入KV日志;
 		if (!是否写入KV日志) return;
 		let 日志数组 = [];
